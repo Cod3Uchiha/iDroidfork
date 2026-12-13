@@ -1,0 +1,84 @@
+name: Android APK build (S10 baseline)
+
+on:
+  push:
+    branches:
+      - "cod3uchiha/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build arm64 Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_HOME: ${{ runner.temp }}/android-sdk
+      ANDROID_NDK: ${{ runner.temp }}/android-sdk/ndk/29.0.14206865
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build zip unzip
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: tools/fwprep/go.sum
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK packages
+        run: |
+          sdkmanager --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.14206865"
+
+      - name: Verify toolchain
+        run: |
+          java -version
+          go version
+          cmake --version
+          ninja --version
+          test -x "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+
+      - name: Build ikernel for Android arm64
+        run: scripts/build.sh
+
+      - name: Package Android APK
+        run: scripts/build-apk.sh
+
+      - name: Verify APK output
+        run: |
+          test -s build/apk/idroid.apk
+          file build/apk/idroid.apk
+          sha256sum build/apk/idroid.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: idroid-s10-arm64-debug-apk
+          path: build/apk/idroid.apk
+          if-no-files-found: error
+          retention-days: 14
