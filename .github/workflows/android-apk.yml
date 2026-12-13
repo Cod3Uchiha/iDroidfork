@@ -18,9 +18,6 @@ jobs:
     name: Build arm64 Android APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      ANDROID_HOME: ${{ github.workspace }}/android-sdk
-      ANDROID_NDK: ${{ github.workspace }}/android-sdk/ndk/29.0.14206865
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -56,6 +53,9 @@ jobs:
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;29.0.14206865"
+
+      - name: Set Android NDK path
+        run: echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
 
       - name: Verify toolchain
         run: |
