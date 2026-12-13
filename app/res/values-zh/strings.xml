@@ -23,6 +23,7 @@
     <string name="device_cpu_not64">不是 64 位 ARM 处理器，iOS 无法运行。</string>
     <string name="device_kernel">Linux 内核</string>
     <string name="device_kernel_ok">%1$s</string>
+    <string name="device_kernel_experimental">%1$s：无 PAuth 处理器上的 5.10 以下内核为实验性兼容，启动仍可能失败。</string>
     <string name="device_kernel_bad">%1$s：需要 %2$s 或更新。系统更新也许能带来新内核。</string>
     <string name="device_kernel_bad_pac">未找到具有所需 PAC 功能的内核。</string>
     <string name="device_memory">内存</string>

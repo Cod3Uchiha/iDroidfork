@@ -142,9 +142,31 @@ void clear_outside_nesting(uint64_t lo, uint64_t hi) {
 
 }  // namespace
 
+namespace {
+
+// Linux before 4.17 may ignore MAP_FIXED_NOREPLACE and treat addr as a hint, or reject the
+// unknown flag. Retry without it and accept only an exact-address result. Unlike MAP_FIXED,
+// this fallback never replaces an existing mapping; a different-address result is unmapped.
+void* mmap_noreplace_compat(void* addr, size_t len, int prot, int flags) {
+  void* r = mmap(addr, len, prot, flags | MAP_FIXED_NOREPLACE, -1, 0);
+  if (r == addr) return r;
+  if (r == MAP_FAILED && errno != EINVAL) return MAP_FAILED;
+  if (r != MAP_FAILED && munmap(r, len) != 0) return MAP_FAILED;
+
+  r = mmap(addr, len, prot, flags, -1, 0);
+  if (r == addr) return r;
+  if (r != MAP_FAILED) {
+    if (munmap(r, len) != 0) return MAP_FAILED;
+    errno = EEXIST;
+  }
+  return MAP_FAILED;
+}
+
+}  // namespace
+
 void reserve_all() {
-  void* r = mmap(reinterpret_cast<void*>(kGuestLo), kGuestHi - kGuestLo, PROT_NONE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+  void* r = mmap_noreplace_compat(reinterpret_cast<void*>(kGuestLo), kGuestHi - kGuestLo,
+                                  PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE);
   if (r != reinterpret_cast<void*>(kGuestLo))
     fatal("cannot reserve the guest range %#llx..%#llx: %s", (unsigned long long)kGuestLo,
           (unsigned long long)kGuestHi, strerror(errno));

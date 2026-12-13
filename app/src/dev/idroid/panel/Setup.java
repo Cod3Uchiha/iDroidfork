@@ -137,7 +137,12 @@ final class Setup {
     }
 
     static boolean kernelOk(Boolean pauth) {
-        if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelMinor(false));
+        // On a processor with no PAuth, the PAC-key prctl is irrelevant. The mainline 4.14
+        // baseline has the other syscalls we use; vm::reserve_all has an older-kernel-safe
+        // address-hint fallback for MAP_FIXED_NOREPLACE. Keep this path experimental below
+        // 5.10 until it has been exercised on real vendor kernels.
+        if (Boolean.FALSE.equals(pauth))
+            return kernelVersionOk(kernelMinor(false)) || kernelVersionAtLeast(4, 14);
         // 5.13+, or a kernel with the prctl backported (Android 5.10 GKI). No key is
         // selected, so this process's key state does not change.
         try {
@@ -159,6 +164,22 @@ final class Setup {
         } catch (RuntimeException e) {
             return true;
         }
+    }
+
+    /** A strict version comparison for the explicitly experimental legacy-kernel path. */
+    private static boolean kernelVersionAtLeast(int majorFloor, int minorFloor) {
+        String[] v = kernelRelease().split("[.-]");
+        try {
+            int major = Integer.parseInt(v[0]), minor = Integer.parseInt(v[1]);
+            return major > majorFloor || (major == majorFloor && minor >= minorFloor);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** A pre-5.10 kernel accepted only for the confirmed no-PAuth experimental path. */
+    static boolean kernelExperimental(Boolean pauth) {
+        return Boolean.FALSE.equals(pauth) && kernelVersionAtLeast(4, 14) && !kernelVersionOk(10);
     }
 
     static long totalMemory(Context c) {
