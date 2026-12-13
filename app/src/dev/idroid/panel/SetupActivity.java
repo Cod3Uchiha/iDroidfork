@@ -4,9 +4,12 @@ package dev.idroid.panel;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -17,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.TypedValue;
@@ -29,6 +33,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.Locale;
+
+import rikka.shizuku.Shizuku;
 
 /**
  * The first-run guide: what a user who has only this app needs before iOS starts. This
@@ -59,9 +65,44 @@ public final class SetupActivity extends Activity {
     private TextView progressText, progressDetail;
     private String firmwareShape;
 
+    private static final int SHIZUKU_PERMISSION_REQUEST = 0x5348;
+    private boolean shizukuBinding;
+    private final Shizuku.UserServiceArgs shizukuServiceArgs =
+            new Shizuku.UserServiceArgs(new ComponentName("dev.idroid.panel", ShizukuPhantomService.class.getName()))
+                    .daemon(false).processNameSuffix("phantom").debuggable(true).version(1);
+    private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener = (requestCode, grantResult) -> {
+        if (requestCode != SHIZUKU_PERMISSION_REQUEST) return;
+        if (grantResult == PackageManager.PERMISSION_GRANTED) bindShizukuService();
+        else showShizukuMessage(R.string.phantom_shizuku_denied, null);
+    };
+    private final ServiceConnection shizukuServiceConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
+            new Thread(() -> {
+                String result;
+                try {
+                    if (binder == null || !binder.pingBinder()) result = "ERROR\nShizuku returned an invalid service binder.";
+                    else result = IShizukuPhantomService.Stub.asInterface(binder).liftPhantomLimit();
+                } catch (Exception e) {
+                    result = "ERROR\n" + e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
+                }
+                String completed = result;
+                main.post(() -> finishShizukuApply(completed));
+            }, "iDroid Shizuku setup").start();
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            main.post(() -> {
+                if (shizukuBinding) finishShizukuApply("ERROR\nShizuku's privileged service disconnected.");
+            });
+        }
+    };
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);
@@ -119,6 +160,18 @@ public final class SetupActivity extends Activity {
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener);
+        if (shizukuBinding) {
+            shizukuBinding = false;
+            try {
+                Shizuku.unbindUserService(shizukuServiceArgs, shizukuServiceConnection, true);
+            } catch (RuntimeException ignored) { }
+        }
+        super.onDestroy();
+    }
+
     private int ticks;
     private Setup.Phantom shownPhantom;
 
@@ -129,7 +182,7 @@ public final class SetupActivity extends Activity {
                 if (!firmwareShape().equals(firmwareShape)) render();
                 else updateProgress();
             } else if (step == Step.BACKGROUND && ++ticks % 2 == 0) {
-                // Lifted with ADB while the page is open: it says so without a round trip.
+                // Lifted with ADB or Shizuku while the page is open: update without a round trip.
                 if (Setup.phantom(SetupActivity.this) != shownPhantom) render();
             }
             main.postDelayed(this, 500);
@@ -272,9 +325,15 @@ public final class SetupActivity extends Activity {
             case NONE: item(R.string.phantom_item, getString(R.string.phantom_not_needed), GREEN); break;
             case OFF: item(R.string.phantom_item, getString(R.string.phantom_off), GREEN); break;
             case ADB: item(R.string.phantom_item, getString(R.string.phantom_adb_confirmed), GREEN); break;
+            case SHIZUKU: item(R.string.phantom_item, getString(R.string.phantom_shizuku_confirmed), GREEN); break;
             case ON: item(R.string.phantom_item, getString(R.string.phantom_on), RED); break;
         }
         if (p == Setup.Phantom.ON) {
+            text(body, getString(R.string.phantom_shizuku_help), 15, WHITE);
+            LinearLayout shizukuRow = new LinearLayout(this);
+            button(shizukuRow, getString(R.string.phantom_shizuku_apply), v -> applyWithShizuku());
+            button(shizukuRow, getString(R.string.phantom_shizuku_open), v -> openShizuku());
+            body.addView(shizukuRow);
             // Android 14 has a switch for it in Developer options (some 13s too); 12 only ADB.
             if (Build.VERSION.SDK_INT >= 33) {
                 if (!Setup.developerOptions(this)) {
@@ -325,6 +384,88 @@ public final class SetupActivity extends Activity {
                 break;
             }
         next.setEnabled(p != Setup.Phantom.ON);
+    }
+
+    private void applyWithShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                showShizukuMessage(R.string.phantom_shizuku_not_running, () -> openShizuku());
+                return;
+            }
+            if (Shizuku.isPreV11() || Shizuku.getVersion() < 10) {
+                showShizukuMessage(R.string.phantom_shizuku_update, null);
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.phantom_shizuku_confirm_title)
+                    .setMessage(R.string.phantom_shizuku_confirm_body)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.phantom_shizuku_apply, (dialog, which) -> requestShizukuPermissionOrBind())
+                    .show();
+        } catch (RuntimeException e) {
+            showShizukuMessage(R.string.phantom_shizuku_error, null);
+        }
+    }
+
+    private void requestShizukuPermissionOrBind() {
+        try {
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) bindShizukuService();
+            else Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST);
+        } catch (RuntimeException e) {
+            showShizukuMessage(R.string.phantom_shizuku_error, null);
+        }
+    }
+
+    private void bindShizukuService() {
+        if (shizukuBinding) return;
+        shizukuBinding = true;
+        try {
+            Shizuku.bindUserService(shizukuServiceArgs, shizukuServiceConnection);
+        } catch (RuntimeException e) {
+            shizukuBinding = false;
+            showShizukuMessage(R.string.phantom_shizuku_error, null);
+        }
+    }
+
+    private void finishShizukuApply(String result) {
+        if (shizukuBinding) {
+            shizukuBinding = false;
+            try {
+                Shizuku.unbindUserService(shizukuServiceArgs, shizukuServiceConnection, true);
+            } catch (RuntimeException ignored) { }
+        }
+        if (isFinishing() || isDestroyed()) return;
+        if (result != null && result.startsWith("OK\n")) {
+            Setup.phantomLiftedWithShizuku(this);
+            render();
+            showShizukuMessage(R.string.phantom_shizuku_success, null);
+        } else {
+            String detail = result == null ? "No result returned." : result.replaceFirst("^(ERROR|VERIFY)\\n", "");
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.phantom_shizuku_failed)
+                    .setMessage(detail)
+                    .setPositiveButton(R.string.ok, null)
+                    .show();
+        }
+    }
+
+    private void openShizuku() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
+            if (launch != null) startActivity(launch);
+            else startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")));
+        } catch (RuntimeException e) {
+            showShizukuMessage(R.string.phantom_shizuku_error, null);
+        }
+    }
+
+    private void showShizukuMessage(int message, Runnable action) {
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setMessage(message);
+        if (action != null) {
+            dialog.setNegativeButton(R.string.cancel, null);
+            dialog.setPositiveButton(R.string.phantom_shizuku_open, (d, which) -> action.run());
+        } else dialog.setPositiveButton(R.string.ok, null);
+        dialog.show();
     }
 
     /** What the firmware step looks like, other than its numbers: rebuilt when this changes. */

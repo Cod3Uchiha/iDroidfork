@@ -28,7 +28,7 @@ import java.util.Locale;
  */
 final class Setup {
     private static final String PREFS = "setup";
-    private static final String DONE = "done", PHANTOM_ADB = "phantom-adb";
+    private static final String DONE = "done", PHANTOM_ADB = "phantom-adb", PHANTOM_SHIZUKU = "phantom-shizuku";
 
     /**
      * Free storage the whole installation needs, measured where the firmware goes: the
@@ -225,6 +225,8 @@ final class Setup {
         OFF,
         /** The user lifted the limit with ADB (device_config, which an app cannot read). */
         ADB,
+        /** Shizuku's shell service applied and verified the device_config and Settings values. */
+        SHIZUKU,
         ON
     }
 
@@ -247,6 +249,7 @@ final class Setup {
         }
         if (v == null || v.isEmpty()) v = property("persist.sys.fflag.override." + flag);
         if (!flagOn(v)) return Phantom.OFF;
+        if (prefs(c).getBoolean(PHANTOM_SHIZUKU, false)) return Phantom.SHIZUKU;
         return prefs(c).getBoolean(PHANTOM_ADB, false) ? Phantom.ADB : Phantom.ON;
     }
 
@@ -261,6 +264,11 @@ final class Setup {
 
     static void phantomLiftedWithAdb(Context c) {
         prefs(c).edit().putBoolean(PHANTOM_ADB, true).apply();
+    }
+
+    /** Shizuku can read back the elevated limit, unlike an app-run ADB confirmation. */
+    static void phantomLiftedWithShizuku(Context c) {
+        prefs(c).edit().putBoolean(PHANTOM_SHIZUKU, true).putBoolean(PHANTOM_ADB, false).apply();
     }
 
     /** What the user runs on a computer to lift the limit (scripts/demo.sh does the same). */

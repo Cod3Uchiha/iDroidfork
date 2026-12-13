@@ -23,12 +23,38 @@ if [ -z "$VERSION_CODE" ]; then
   VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)"
   [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
 fi
-rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
+rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen" "$O/shizuku"
+# Shizuku's AARs are pinned and checksum-verified because this app uses a custom, no-Gradle
+# build. The transitive AAR/JAR inputs are the same ones Gradle resolves from their POM files.
+SHIZUKU_VERSION=13.1.5
+DEPS="$O/shizuku"
+fetch_dep() {
+  url="$1"; file="$2"; sha="$3"
+  curl -fsSL "$url" -o "$file"
+  echo "$sha  $file" | sha256sum -c -
+}
+MAVEN=https://repo.maven.apache.org/maven2
+fetch_dep "$MAVEN/dev/rikka/shizuku/api/$SHIZUKU_VERSION/api-$SHIZUKU_VERSION.aar" \
+  "$DEPS/api.aar" 4def9bde498ef8626614c2fc5db9af4749c86f16f6c33e3f5658d35e70bab59b
+fetch_dep "$MAVEN/dev/rikka/shizuku/provider/$SHIZUKU_VERSION/provider-$SHIZUKU_VERSION.aar" \
+  "$DEPS/provider.aar" b0f18cd9812464ec171c53cac93a819fe411718a3965c311f01eb4de265381b3
+fetch_dep "$MAVEN/dev/rikka/shizuku/aidl/$SHIZUKU_VERSION/aidl-$SHIZUKU_VERSION.aar" \
+  "$DEPS/aidl.aar" 33fe7191cdd69fcb66d649264f3b0c47acb2f3d6343afc05b98dbbff6f221963
+fetch_dep "$MAVEN/dev/rikka/shizuku/shared/$SHIZUKU_VERSION/shared-$SHIZUKU_VERSION.aar" \
+  "$DEPS/shared.aar" 4659642c9339be0a26e9c65bb8648f7ad6d8f4a465f557993ccbc78802381635
+fetch_dep "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.3.0/annotation-1.3.0.jar" \
+  "$DEPS/annotation.jar" 97dc45afefe3a1e421da42b8b6e9f90491477c45fc6178203e3a5e8a05ee8553
+for dependency in api provider aidl shared; do
+  unzip -p "$DEPS/$dependency.aar" classes.jar > "$DEPS/$dependency.jar"
+done
+SHIZUKU_CP="$DEPS/api.jar:$DEPS/provider.jar:$DEPS/aidl.jar:$DEPS/shared.jar:$DEPS/annotation.jar"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
 "$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
-javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
-"$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
+"$BT/aidl" --lang=java -Iapp/src -o "$O/gen" app/src/dev/idroid/panel/IShizukuPhantomService.aidl
+javac --release 8 -Xlint:-options -cp "$JAR:$SHIZUKU_CP" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
+"$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class') \
+  "$DEPS/api.jar" "$DEPS/provider.jar" "$DEPS/aidl.jar" "$DEPS/shared.jar" "$DEPS/annotation.jar"
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
 mkdir -p "$O/lib/arm64-v8a"
 cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
@@ -94,6 +120,18 @@ if command -v go >/dev/null; then
 else
   echo "build-apk.sh: no Go: the app cannot prepare a downloaded firmware"
 fi
+# Shizuku API/provider/aidl/shared are MIT-licensed; AndroidX annotations are Apache 2.0.
+mkdir -p "$O/assets"
+[ -f "$O/assets/NOTICES.txt" ] || : > "$O/assets/NOTICES.txt"
+{
+  echo "== Shizuku API 13.1.5 (api, provider, aidl, shared; MIT)"
+  cat licenses/Shizuku-API-MIT.txt
+  echo
+  echo "== AndroidX Annotation 1.3.0 (Apache License 2.0)"
+  cat licenses/AndroidX-Annotation-Apache-2.0.txt
+  echo
+} >> "$O/assets/NOTICES.txt"
+(cd "$O" && zip -q base.apk assets/NOTICES.txt)
 # The licenses of Turnip and libadrenotools, where the package carries them (above).
 if [ -f "$O/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
   mkdir -p "$O/assets"

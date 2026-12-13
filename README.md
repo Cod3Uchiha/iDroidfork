@@ -97,7 +97,9 @@ The in-app setup guide checks your device automatically. See
 2. Follow the first-run setup guide:
    - **Check device:** checks processor, kernel, memory, storage, and GPU.
    - **Allow processes:** lifts Android's child-process ("phantom process") limit
-     (Developer options on Android 13+, ADB on Android 12) and allows background running.
+     (Developer options where available, or Shizuku/ADB). On Android 11+, pair and start
+     Shizuku with Wireless debugging, then approve iDroid's explicit request to apply the
+     system-wide process settings; no computer is needed for that route. Also allow background running.
    - **Get firmware:** downloads the required firmware (~11 GB, resumable) from Apple's
      servers, or lets you pick a local IPSW file already on your phone.
    - **Prepare:** unpacks and prepares the firmware on the phone (about two minutes).
